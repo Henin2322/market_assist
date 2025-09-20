@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>GenAI Artisan Marketplace (Demo)</title>
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="" crossorigin="" />
+  <style>
+    :root{--bg:#0f172a;--card:#0b1220;--accent:#06b6d4;--muted:#94a3b8}
+    html,body{height:100%;margin:0;font-family:Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial}
+    body{background:linear-gradient(180deg,#071025 0%, #081227 100%);color:#e6eef6}
+    .app{display:grid;grid-template-columns:420px 1fr;gap:18px;height:100vh;padding:18px}
+    .card{background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));border-radius:14px;padding:14px;box-shadow:0 6px 20px rgba(2,6,23,0.6);}
+    header{display:flex;align-items:center;gap:12px}
+    header h1{margin:0;font-size:18px}
+    .assistant{display:flex;flex-direction:column;height:calc(100vh - 60px)}
+    .chat{flex:1;overflow:auto;padding:8px;gap:8px;display:flex;flex-direction:column-reverse}
+    .inputRow{display:flex;gap:8px;margin-top:8px}
+    input[type=text], textarea{flex:1;padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:inherit}
+    button{background:var(--accent);color:#042024;padding:10px 12px;border:0;border-radius:10px;cursor:pointer}
+    .msg{max-width:86%;padding:10px;border-radius:10px}
+    .user{align-self:flex-end;background:linear-gradient(90deg,#0ea5a9,#06b6d4);color:#012;}
+    .bot{align-self:flex-start;background:rgba(255,255,255,0.04)}
+    .controls{display:flex;gap:8px;margin-bottom:8px}
+    #map{height:100%;border-radius:12px}
+    .sidebar-section{margin-bottom:12px}
+    .list{max-height:240px;overflow:auto;padding:6px;display:grid;gap:8px}
+    .artisan{background:rgba(255,255,255,0.02);padding:8px;border-radius:8px}
+    .pill{display:inline-block;padding:4px 8px;border-radius:999px;background:rgba(255,255,255,0.03);font-size:12px}
+    footer{font-size:12px;color:var(--muted);text-align:center;padding-top:8px}
+    .flex{display:flex;gap:8px;align-items:center}
+    .tag{font-size:12px;padding:4px 6px;border-radius:6px;background:rgba(255,255,255,0.02)}
+    .small{font-size:13px;color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="card assistant">
+      <header>
+        <div style="width:44px;height:44px;border-radius:10px;background:linear-gradient(180deg,#06b6d4,#0ea5a9);display:flex;align-items:center;justify-content:center;color:#012;font-weight:700">G</div>
+        <div>
+          <h1>GenAI Artisan Marketplace (demo)</h1>
+          <div class="small">Local artisans, live map, and product-improvement assistant — frontend-only demo</div>
+        </div>
+      </header>
+
+      <div style="padding:10px 0">
+        <div class="controls">
+          <input id="productQuery" type="text" placeholder="Ask: What product do you want? e.g. 'handmade mug'" />
+          <button id="askBtn">Ask AI</button>
+          <button id="nearbyBtn">Find Nearby</button>
+        </div>
+
+        <div style="display:flex;gap:8px;margin-bottom:10px">
+          <div style="flex:1">
+            <label class="small">Filter by category</label>
+            <select id="categoryFilter">
+              <option value="">All</option>
+            </select>
+          </div>
+          <div style="width:150px">
+            <label class="small">Sort</label>
+            <select id="sortBy">
+              <option value="distance">Distance</option>
+              <option value="rating">Rating</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="chat card" id="chat" style="min-height:180px;max-height:260px"></div>
+
+        <div style="margin-top:8px">
+          <label class="small">Product description / improvement (paste description)</label>
+          <textarea id="improveInput" rows="3" placeholder="Describe your product and I'll suggest improvements (materials, pricing, listing title)"></textarea>
+          <div class="inputRow">
+            <button id="improveBtn">Improve Product</button>
+            <button id="copyPrompt">Copy AI Prompt</button>
+          </div>
+        </div>
+
+      </div>
+
+      <div style="margin-top:auto">
+        <div class="sidebar-section">
+          <div class="small">Matched artisans</div>
+          <div class="list" id="artisanList"></div>
+        </div>
+        <footer>Tip: This is a fully front-end demo. Replace the rule-based assistant with a real LLM (server-side) to get more capable GenAI.</footer>
+      </div>
+    </div>
+
+    <div class="card" style="display:flex;flex-direction:column;">
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+        <div style="flex:1">
+          <div class="small">Map of artisans and products</div>
+          <div class="tag">Click markers to view product list & contact</div>
+        </div>
+        <div class="small">Your location: <span id="locStatus">unknown</span></div>
+      </div>
+      <div id="map"></div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    // --- Sample artisan dataset (in real app this comes from a backend/DB) ---
+    const ARTISANS = [
+      {id:1,name:'Amma Ceramics',lat:13.0827,lon:80.2707,city:'Chennai',products:['handmade mug','ceramic bowl','planter'],category:'ceramics',rating:4.6,contact:'amma@example.com'},
+      {id:2,name:'Coir & Craft',lat:13.0674,lon:80.2376,city:'Chennai',products:['coir mat','handmade basket'],category:'home',rating:4.4,contact:'coir@example.com'},
+      {id:3,name:'Madurai Threads',lat:9.9252,lon:78.1198,city:'Madurai',products:['embroidered saree','handloom scarf'],category:'textiles',rating:4.8,contact:'threads@example.com'},
+      {id:4,name:'Kutch Beads',lat:23.0339,lon:72.5850,city:'Ahmedabad',products:['beaded necklace','bracelet'],category:'jewelry',rating:4.3,contact:'kutch@example.com'},
+      {id:5,name:'Goa Woodworks',lat:15.2993,lon:74.1240,city:'Goa',products:['hand-carved box','wooden spoon'],category:'woodwork',rating:4.1,contact:'goawood@example.com'}
+    ];
+
+    // --- Basic utilities ---
+    const deg2rad = d=>d*Math.PI/180;
+    function distanceKm(lat1,lon1,lat2,lon2){
+      const R=6371;const dlat=deg2rad(lat2-lat1);const dlon=deg2rad(lon2-lon1);
+      const a=Math.sin(dlat/2)*Math.sin(dlat/2)+Math.cos(deg2rad(lat1))*Math.cos(deg2rad(lat2))*Math.sin(dlon/2)*Math.sin(dlon/2);
+      const c=2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));return R*c;
+    }
+
+    // --- Build category filter ---
+    const categories = Array.from(new Set(ARTISANS.map(a=>a.category)));
+    const catSelect=document.getElementById('categoryFilter');
+    categories.forEach(c=>{const o=document.createElement('option');o.value=c;o.textContent=c;catSelect.appendChild(o)});
+
+    // --- Map init ---
+    const map = L.map('map',{zoomControl:true});
+    const tiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19});
+    tiles.addTo(map);
+
+    // markers group
+    const markers = L.layerGroup().addTo(map);
+
+    // default center (India)
+    map.setView([20.5937,78.9629],5);
+
+    // Create markers from artisans
+    function renderMarkers(userLat=null,userLon=null,filterCategory='',productFilter=''){
+      markers.clearLayers();
+      ARTISANS.forEach(a=>{
+        if(filterCategory && a.category!==filterCategory) return;
+        // if productFilter present, only show artisans that produce similar product
+        if(productFilter){
+          const matched = a.products.some(p=>p.toLowerCase().includes(productFilter.toLowerCase()));
+          if(!matched) return;
+        }
+        const marker = L.marker([a.lat,a.lon]);
+        const popup = `<b>${a.name}</b><div class=small>${a.city} · ⭐ ${a.rating}</div><hr style="margin:6px 0"/><div><b>Products</b><ul>${a.products.map(p=>`<li>${p}</li>`).join('')}</ul></div><div style='margin-top:6px'><a href='mailto:${a.contact}' target='_blank'>Contact</a></div>`;
+        marker.bindPopup(popup);
+        marker.addTo(markers);
+      });
+
+      // adjust view if user location given
+      if(userLat && userLon){
+        map.setView([userLat,userLon],12);
+      }
+    }
+
+    // initial render
+    renderMarkers();
+
+    // --- UI hooks ---
+    const askBtn=document.getElementById('askBtn');
+    const productQuery=document.getElementById('productQuery');
+    const chat=document.getElementById('chat');
+    const artisanList=document.getElementById('artisanList');
+    const nearbyBtn=document.getElementById('nearbyBtn');
+    const locStatus=document.getElementById('locStatus');
+    const sortBy=document.getElementById('sortBy');
+
+    function appendMsg(text,who='bot'){
+      const d=document.createElement('div');d.className='msg '+(who==='user'?'user':'bot');d.innerHTML=text;chat.prepend(d);
+    }
+
+    // naive 'GenAI' — rule-based matcher + suggestion generator
+    function genaiAnswer(query, userLat=null,userLon=null){
+      appendMsg(`<b>You:</b> ${escapeHtml(query)}`,'user');
+      // try to find products and artisans
+      const q=query.toLowerCase();
+      // list of suggested product names
+      const suggestions = new Set();
+      ARTISANS.forEach(a=>a.products.forEach(p=>{ if(p.toLowerCase().includes(q) || q.split(' ').some(w=>p.toLowerCase().includes(w))) suggestions.add(p)}));
+
+      // fallback: use keywords
+      if(suggestions.size===0){
+        const keywords=['mug','bowl','scarf','necklace','mat','basket','box','spoon','planter'];
+        keywords.forEach(k=>{if(q.includes(k)) suggestions.add(k)});
+      }
+
+      const suggestionArr=[...suggestions];
+      if(suggestionArr.length===0){
+        appendMsg(`<b>Assistant:</b> I couldn't find exact matches. Here are some suggestions based on what people often look for: <div class=small><ul><li>handmade mug</li><li>embroidered scarf</li><li>beaded jewelry</li></ul></div>`);
+        renderMarkers(null,null,'', '');
+        populateArtisanList([]);
+        return;
+      }
+
+      // show suggestions
+      appendMsg(`<b>Assistant:</b> I found these product suggestions: <div class=small><ul>${suggestionArr.map(s=>`<li>${s}</li>`).join('')}</ul></div>`);
+
+      // filter artisans that match suggestions
+      const matched = ARTISANS.filter(a=>a.products.some(p=>suggestionArr.some(s=>p.toLowerCase().includes(s.toLowerCase()))));
+
+      // if user location known, sort by distance
+      if(userLat && userLon){
+        matched.forEach(m=>m._dist=distanceKm(userLat,userLon,m.lat,m.lon));
+        matched.sort((a,b)=>a._dist-b._dist);
+      } else if(sortBy.value==='rating') matched.sort((a,b)=>b.rating-a.rating);
+
+      // update map & list to only matched items
+      renderMarkers(userLat,userLon,'', suggestionArr[0]);
+      populateArtisanList(matched);
+    }
+
+    function populateArtisanList(list){
+      artisanList.innerHTML='';
+      if(list.length===0){artisanList.innerHTML='<div class=small>No artisans matched</div>';return}
+      list.forEach(a=>{
+        const el=document.createElement('div');el.className='artisan';
+        el.innerHTML=`<div style="display:flex;justify-content:space-between"><strong>${a.name}</strong><span class=small>⭐ ${a.rating}</span></div><div class=small>${a.city} · ${a.category}</div><div style="margin-top:6px">${a.products.map(p=>`<span class="pill">${p}</span>`).join(' ')}</div><div style="margin-top:6px"><button class="contactBtn">Contact</button> <button class="locateBtn">Locate</button></div>`;
+        artisanList.appendChild(el);
+        el.querySelector('.contactBtn').addEventListener('click',()=>{window.open('mailto:'+a.contact)});
+        el.querySelector('.locateBtn').addEventListener('click',()=>{map.setView([a.lat,a.lon],14);});
+      });
+    }
+
+    // product improvement feature: rule-based suggestions
+    function improveProduct(text){
+      if(!text || text.trim().length<5){appendMsg('<b>Assistant:</b> Please provide a longer product description to improve.');return}
+      appendMsg(`<b>You (product):</b> ${escapeHtml(text)}`,'user');
+      // naive extraction
+      const lower = text.toLowerCase();
+      const materials = [];
+      const matList=['ceramic','clay','wood','cotton','silk','coir','beads','metal','leather'];
+      matList.forEach(m=>{ if(lower.includes(m)) materials.push(m)});
+      const title = generateTitle(text);
+      const pricing = suggestPrice(text);
+      const marketing = generateMarketing(text);
+      const bullets = generateBullets(text);
+
+      const out = `<div><b>Suggested Listing Title:</b><div class=small>${title}</div><hr/><b>Materials (suggested):</b> <div class=small>${materials.length?materials.join(', '):'Use sustainable local materials like cotton, natural dyes or reclaimed wood'}</div><hr/><b>Pricing guide:</b><div class=small>${pricing}</div><hr/><b>Marketing blurb:</b><div class=small>${marketing}</div><hr/><b>Bullets to include:</b><div class=small><ul>${bullets.map(b=>`<li>${b}</li>`).join('')}</ul></div></div>`;
+      appendMsg(`<b>Assistant:</b> ${out}`);
+    }
+
+    function generateTitle(text){
+      // take first 5 meaningful words
+      const words = text.replace(/[^a-zA-Z0-9 ]/g,'').split(' ').filter(w=>w.length>2);
+      return words.slice(0,6).map(cap).join(' ') + ' — Handcrafted by Local Artisan';
+    }
+    function cap(s){return s.charAt(0).toUpperCase()+s.slice(1)}
+    function suggestPrice(text){
+      // crude heuristic: if mentions 'large' or 'intricate' -> higher
+      let base=300; if(text.match(/large|big|extra|intricate|detailed/)) base=1200; if(text.match(/mini|small|tiny/)) base=150; if(text.match(/silk|gold|metal/)) base=2000; return `Estimated retail range: ₹${Math.round(base*0.8)} — ₹${Math.round(base*1.5)} (adjust for materials & labour)`}
+    function generateMarketing(text){
+      return `Handmade with care using traditional techniques. Perfect gift or home accent — highlights: ${text.split(' ').slice(0,8).join(' ')}...`;
+    }
+    function generateBullets(text){
+      return [
+        'Handcrafted locally using sustainable materials',
+        'Unique design — one of a kind finishes',
+        'Care instructions: wipe with damp cloth; avoid direct sunlight',
+        'Ideal for gifting, includes simple eco-friendly packaging'
+      ];
+    }
+
+    // escape html
+    function escapeHtml(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+
+    // copy AI prompt (useful if user wants to call real LLM)
+    document.getElementById('copyPrompt').addEventListener('click',()=>{
+      const txt = `Improve this product listing: ${document.getElementById('improveInput').value}\nPlease suggest title, bullets, materials, pricing, and 2 promotional captions.`;
+      navigator.clipboard.writeText(txt).then(()=>alert('Prompt copied — paste into your LLM or API console'));
+    });
+
+    // hooks
+    askBtn.addEventListener('click',()=>{
+      // try get location then run
+      if(navigator.geolocation){
+        navigator.geolocation.getCurrentPosition(pos=>{const lat=pos.coords.latitude, lon=pos.coords.longitude; locStatus.textContent = lat.toFixed(3)+','+lon.toFixed(3); genaiAnswer(productQuery.value,lat,lon)},err=>{locStatus.textContent='denied';genaiAnswer(productQuery.value)});
+      } else genaiAnswer(productQuery.value);
+    });
+
+    nearbyBtn.addEventListener('click',()=>{
+      if(navigator.geolocation){
+        navigator.geolocation.getCurrentPosition(pos=>{const lat=pos.coords.latitude, lon=pos.coords.longitude; locStatus.textContent = lat.toFixed(3)+','+lon.toFixed(3); // find artisans within 100km
+          const nearby = ARTISANS.map(a=>({a,dist:distanceKm(lat,lon,a.lat,a.lon)})).filter(x=>x.dist<100).sort((x,y)=>x.dist-y.dist).map(x=>x.a);
+          populateArtisanList(nearby);
+          renderMarkers(lat,lon,'','');
+        },err=>{alert('Location access denied or unavailable');});
+      } else alert('Geolocation not supported');
+    });
+
+    document.getElementById('improveBtn').addEventListener('click',()=>improveProduct(document.getElementById('improveInput').value));
+
+    // sort/filter interactions
+    catSelect.addEventListener('change',()=>{renderMarkers(null,null,catSelect.value,'');});
+    sortBy.addEventListener('change',()=>{/* not implemented fully for demo */});
+
+    // initial list show all top artisans
+    populateArtisanList(ARTISANS);
+
+    // utils
+    function suggestProductsFromQuery(q){/*unused*/}
+
+  </script>
+</body>
+</html>
+ 
